@@ -1,7 +1,9 @@
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
-const { WebcastPushConnection } = require('tiktok-live-connector');
+const tiktokConnector = require('tiktok-live-connector');
+
+const LiveConnection = tiktokConnector.TikTokLiveConnection || tiktokConnector.WebcastPushConnection;
 
 const app = express();
 const server = http.createServer(app);
@@ -13,18 +15,28 @@ app.get('/', (req, res) => {
   res.send('Myanmar Shrine TikTok Live Server is running!');
 });
 
+function extractUser(data) {
+  const u = data.user || data;
+  const username = u.nickname || u.uniqueId || data.nickname || data.uniqueId || 'ဧည့်သည်';
+  let avatar = u.profilePictureUrl || data.profilePictureUrl || '';
+  if (!avatar && u.avatarThumb && Array.isArray(u.avatarThumb.urlList) && u.avatarThumb.urlList.length > 0) {
+    avatar = u.avatarThumb.urlList[0];
+  }
+  return { username, avatar };
+}
+
 io.on('connection', (socket) => {
   let tiktokConnection = null;
 
   socket.on('joinRoom', async (rawUsername) => {
-    const username = (rawUsername || '').replace(/^@/, '').trim();
+    const username = (rawUsername || '').replace(/^@/, '').trim().toLowerCase();
     if (!username) return;
 
     if (tiktokConnection) {
       try { tiktokConnection.disconnect(); } catch (e) {}
     }
 
-    tiktokConnection = new WebcastPushConnection(username, {
+    tiktokConnection = new LiveConnection(username, {
       processInitialData: false,
       enableExtendedGiftInfo: true
     });
@@ -33,39 +45,39 @@ io.on('connection', (socket) => {
       await tiktokConnection.connect();
       socket.emit('connected', { username });
     } catch (err) {
-      socket.emit('tiktokError', 'Live မလွှင့်ရသေးပါ (သို့) Username မှားနေပါသည်');
+      const detail = err && err.message ? err.message : String(err);
+      socket.emit('tiktokError', `ချိတ်မရပါ (@${username}): ${detail}`);
       return;
     }
 
     tiktokConnection.on('member', (data) => {
-      socket.emit('member', {
-        username: data.nickname || data.uniqueId,
-        avatar: data.profilePictureUrl || ''
-      });
+      socket.emit('member', extractUser(data));
     });
 
     tiktokConnection.on('like', (data) => {
-      socket.emit('like', {
-        username: data.nickname || data.uniqueId,
-        avatar: data.profilePictureUrl || ''
-      });
+      socket.emit('like', extractUser(data));
     });
 
     tiktokConnection.on('chat', (data) => {
+      const user = extractUser(data);
       socket.emit('chat', {
-        username: data.nickname || data.uniqueId,
-        comment: data.comment,
-        avatar: data.profilePictureUrl || ''
+        username: user.username,
+        avatar: user.avatar,
+        comment: data.comment || ''
       });
     });
 
     tiktokConnection.on('gift', (data) => {
-      if (data.giftType === 1 && !data.repeatEnd) return;
+      const giftType = data.giftType !== undefined ? data.giftType : (data.gift && data.gift.giftType);
+      if (giftType === 1 && !data.repeatEnd) return;
+      const user = extractUser(data);
+      const giftName = (data.gift && data.gift.name) || data.giftName || 'လက်ဆောင်';
+      const count = data.repeatCount || (data.gift && data.gift.repeatCount) || 1;
       socket.emit('gift', {
-        username: data.nickname || data.uniqueId,
-        giftName: data.giftName || 'လက်ဆောင်',
-        count: data.repeatCount || 1,
-        avatar: data.profilePictureUrl || ''
+        username: user.username,
+        avatar: user.avatar,
+        giftName,
+        count
       });
     });
   });
