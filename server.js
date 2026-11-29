@@ -4,6 +4,7 @@ const { Server } = require('socket.io');
 const tiktokConnector = require('tiktok-live-connector');
 
 const LiveConnection = tiktokConnector.TikTokLiveConnection || tiktokConnector.WebcastPushConnection;
+const SignConfig = tiktokConnector.SignConfig;
 
 const app = express();
 const server = http.createServer(app);
@@ -28,7 +29,10 @@ function extractUser(data) {
 io.on('connection', (socket) => {
   let tiktokConnection = null;
 
-  socket.on('joinRoom', async (rawUsername) => {
+  socket.on('joinRoom', async (payload) => {
+    const rawUsername = typeof payload === 'string' ? payload : (payload && payload.username);
+    const apiKey = typeof payload === 'object' && payload ? (payload.apiKey || '').trim() : '';
+
     const username = (rawUsername || '').replace(/^@/, '').trim().toLowerCase();
     if (!username) return;
 
@@ -36,10 +40,19 @@ io.on('connection', (socket) => {
       try { tiktokConnection.disconnect(); } catch (e) {}
     }
 
-    tiktokConnection = new LiveConnection(username, {
+    if (SignConfig && apiKey) {
+      SignConfig.apiKey = apiKey;
+    }
+
+    const options = {
       processInitialData: false,
-      enableExtendedGiftInfo: true
-    });
+      enableExtendedGiftInfo: false
+    };
+    if (apiKey) {
+      options.signApiKey = apiKey;
+    }
+
+    tiktokConnection = new LiveConnection(username, options);
 
     try {
       await tiktokConnection.connect();
