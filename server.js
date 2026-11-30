@@ -18,12 +18,13 @@ app.get('/', (req, res) => {
 
 function extractUser(data) {
   const u = data.user || data;
+  const userId = String(u.userId || u.uniqueId || data.userId || data.uniqueId || u.nickname || '');
   const username = u.nickname || u.uniqueId || data.nickname || data.uniqueId || 'ဧည့်သည်';
   let avatar = u.profilePictureUrl || data.profilePictureUrl || '';
   if (!avatar && u.avatarThumb && Array.isArray(u.avatarThumb.urlList) && u.avatarThumb.urlList.length > 0) {
     avatar = u.avatarThumb.urlList[0];
   }
-  return { username, avatar };
+  return { userId, username, avatar };
 }
 
 io.on('connection', (socket) => {
@@ -74,8 +75,7 @@ io.on('connection', (socket) => {
     tiktokConnection.on('chat', (data) => {
       const user = extractUser(data);
       socket.emit('chat', {
-        username: user.username,
-        avatar: user.avatar,
+        ...user,
         comment: data.comment || ''
       });
     });
@@ -87,11 +87,24 @@ io.on('connection', (socket) => {
       const giftName = (data.gift && data.gift.name) || data.giftName || 'လက်ဆောင်';
       const count = data.repeatCount || (data.gift && data.gift.repeatCount) || 1;
       socket.emit('gift', {
-        username: user.username,
-        avatar: user.avatar,
+        ...user,
         giftName,
         count
       });
+    });
+
+    // Viewer leave / social exit detection
+    tiktokConnection.on('social', (data) => {
+      const action = (data.displayType || data.label || '').toLowerCase();
+      if (action.includes('leave') || action.includes('left')) {
+        socket.emit('memberLeave', extractUser(data));
+      }
+    });
+
+    tiktokConnection.on('roomUser', (data) => {
+      if (data && typeof data.viewerCount === 'number') {
+        socket.emit('viewerCount', data.viewerCount);
+      }
     });
   });
 
